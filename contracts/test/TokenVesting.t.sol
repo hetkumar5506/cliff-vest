@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
+import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {MockToken} from "../src/MockToken.sol";
 import {TokenVesting} from "../src/TokenVesting.sol";
 
@@ -25,28 +26,26 @@ contract TokenVestingTest is Test {
     }
 
     function test_CreateSchedule() public {
+        uint256 startTs = block.timestamp;
+        vm.expectEmit(false, true, false, true);
+        emit TokenVesting.ScheduleCreated(bytes32(0), beneficiary, ALLOCATION, startTs, CLIFF, DURATION, true);
+
         bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
 
-        (
-            address schedBeneficiary,
-            uint256 totalAmount,
-            uint256 claimedAmount,
-            uint256 start,
-            uint256 cliffDuration,
-            uint256 vestingDuration,
-            bool revocable,
-            bool revoked
-        ) = vesting.schedules(id);
+        assertTrue(vesting.exists(id));
+        TokenVesting.VestingSchedule memory s = vesting.getSchedule(id);
 
-        assertEq(schedBeneficiary, beneficiary);
-        assertEq(totalAmount, ALLOCATION);
-        assertEq(claimedAmount, 0);
-        assertEq(start, block.timestamp);
-        assertEq(cliffDuration, CLIFF);
-        assertEq(vestingDuration, DURATION);
-        assertTrue(revocable);
-        assertFalse(revoked);
+        assertEq(s.beneficiary, beneficiary);
+        assertEq(s.totalAmount, ALLOCATION);
+        assertEq(s.claimedAmount, 0);
+        assertEq(s.start, startTs);
+        assertEq(s.cliffDuration, CLIFF);
+        assertEq(s.vestingDuration, DURATION);
+        assertEq(s.revokedAt, 0);
+        assertTrue(s.revocable);
+        assertFalse(s.revoked);
         assertEq(token.balanceOf(address(vesting)), ALLOCATION);
+        assertEq(vesting.getScheduleCount(beneficiary), 1);
 
         bytes32[] memory ids = vesting.getBeneficiarySchedules(beneficiary);
         assertEq(ids.length, 1);
@@ -67,40 +66,75 @@ contract TokenVestingTest is Test {
         vesting.createSchedule(beneficiary, ALLOCATION, DURATION + 1, DURATION, true);
     }
 
-    function test_NothingVestedBeforeCliff() public {
+    function test_RevertCreateSchedule_Unauthorized() public {
+        vm.prank(stranger);
+        vm.expectRevert(TokenVesting.Unauthorized.selector);
+        vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
+    }
+
+    function test_RevertCreateSchedule_InsufficientAllowance() public {
+        token.approve(address(vesting), ALLOCATION - 1);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                IERC20Errors.ERC20InsufficientAllowance.selector, address(vesting), ALLOCATION - 1, ALLOCATION
+            )
+        );
+        vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
+    }
+
+    function test_ExactBoundaries() public {
+        uint256 startTs = block.timestamp;
         bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
 
-        vm.warp(block.timestamp + CLIFF - 1);
+        // cliff - 1: 0 vested
+        vm.warp(startTs + CLIFF - 1);
         assertEq(vesting.vestedAmount(id), 0);
         assertEq(vesting.claimableAmount(id), 0);
 
-        vm.prank(beneficiary);
-        vm.expectRevert(TokenVesting.NothingToClaim.selector);
-        vesting.claim(id);
+        // cliff: exact cliff vested
+        vm.warp(startTs + CLIFF);
+        uint256 atCliff = (ALLOCATION * CLIFF) / DURATION;
+        assertEq(vesting.vestedAmount(id), atCliff);
+        assertGt(atCliff, 0);
+
+        // duration - 1: strictly less than totalAmount
+        vm.warp(startTs + DURATION - 1);
+        assertEq(vesting.vestedAmount(id), (ALLOCATION * (DURATION - 1)) / DURATION);
+        assertLt(vesting.vestedAmount(id), ALLOCATION);
+
+        // duration: full totalAmount
+        vm.warp(startTs + DURATION);
+        assertEq(vesting.vestedAmount(id), ALLOCATION);
+        assertEq(vesting.claimableAmount(id), ALLOCATION);
     }
 
-    function test_LinearVestingAndClaim() public {
+    function test_SequentialPartialClaims() public {
+        uint256 startTs = block.timestamp;
         bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
 
-        // Warp to halfway through vesting
-        vm.warp(block.timestamp + DURATION / 2);
-        uint256 expectedVested = (ALLOCATION * (DURATION / 2)) / DURATION;
-        assertEq(vesting.vestedAmount(id), expectedVested);
-        assertEq(vesting.claimableAmount(id), expectedVested);
-
+        // Claim 1 at 25%
+        vm.warp(startTs + DURATION / 4);
+        uint256 claim1 = vesting.claimableAmount(id);
+        vm.expectEmit(true, true, false, true);
+        emit TokenVesting.TokensClaimed(id, beneficiary, claim1);
         vm.prank(beneficiary);
         vesting.claim(id);
-        assertEq(token.balanceOf(beneficiary), expectedVested);
-        assertEq(vesting.claimableAmount(id), 0);
+        assertEq(token.balanceOf(beneficiary), claim1);
 
-        // Warp past full duration
-        vm.warp(block.timestamp + DURATION);
-        assertEq(vesting.vestedAmount(id), ALLOCATION);
-        assertEq(vesting.claimableAmount(id), ALLOCATION - expectedVested);
+        // Claim 2 at 60%
+        vm.warp(startTs + (DURATION * 60) / 100);
+        uint256 claim2 = vesting.claimableAmount(id);
+        vm.prank(beneficiary);
+        vesting.claim(id);
+        assertEq(token.balanceOf(beneficiary), claim1 + claim2);
 
+        // Claim 3 at 100%
+        vm.warp(startTs + DURATION);
+        uint256 claim3 = vesting.claimableAmount(id);
         vm.prank(beneficiary);
         vesting.claim(id);
         assertEq(token.balanceOf(beneficiary), ALLOCATION);
+        assertEq(claim1 + claim2 + claim3, ALLOCATION);
         assertEq(vesting.claimableAmount(id), 0);
     }
 
@@ -113,77 +147,141 @@ contract TokenVestingTest is Test {
         vesting.claim(id);
     }
 
-    function test_RevokeSchedule() public {
+    function test_RevokeSchedulePreservesTotalAndVested() public {
+        uint256 startTs = block.timestamp;
         bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
         uint256 ownerBalanceBefore = token.balanceOf(owner);
 
-        // Warp to 1/4 of duration (past 30-day cliff)
-        vm.warp(block.timestamp + 90 days);
+        uint256 revokeTime = startTs + 90 days;
+        vm.warp(revokeTime);
         uint256 vested = vesting.vestedAmount(id);
         uint256 unvested = ALLOCATION - vested;
 
+        vm.expectEmit(true, true, false, true);
+        emit TokenVesting.ScheduleRevoked(id, beneficiary, unvested);
         vesting.revoke(id);
 
+        TokenVesting.VestingSchedule memory s = vesting.getSchedule(id);
+        assertTrue(s.revoked);
+        assertEq(s.revokedAt, revokeTime);
+        assertEq(s.totalAmount, ALLOCATION); // totalAmount stays immutable
         assertEq(token.balanceOf(owner), ownerBalanceBefore + unvested);
+
+        // Even after warping past full duration, vestedAmount remains capped at revokedAt
+        vm.warp(startTs + DURATION * 2);
         assertEq(vesting.vestedAmount(id), vested);
         assertEq(vesting.claimableAmount(id), vested);
 
-        // Beneficiary can still claim their vested tokens after revocation
         vm.prank(beneficiary);
         vesting.claim(id);
         assertEq(token.balanceOf(beneficiary), vested);
 
-        // Cannot revoke twice
         vm.expectRevert(TokenVesting.AlreadyRevoked.selector);
         vesting.revoke(id);
     }
 
-    function test_RevertRevoke_NotRevocable() public {
+    function test_RevertRevoke_UnauthorizedAndNotFoundAndNotRevocable() public {
+        bytes32 missingId = keccak256("missing");
+        assertFalse(vesting.exists(missingId));
+        vm.expectRevert(TokenVesting.ScheduleNotFound.selector);
+        vesting.revoke(missingId);
+
         bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, false);
+
+        vm.prank(stranger);
+        vm.expectRevert(TokenVesting.Unauthorized.selector);
+        vesting.revoke(id);
+
         vm.expectRevert(TokenVesting.NotRevocable.selector);
         vesting.revoke(id);
     }
 
-    function testFuzz_LinearVesting(uint256 amount, uint256 cliff, uint256 duration, uint256 elapsed) public {
+    function test_PaginatedBeneficiarySchedules() public {
+        bytes32 id0 = vesting.createSchedule(beneficiary, 100 ether, CLIFF, DURATION, true);
+        bytes32 id1 = vesting.createSchedule(beneficiary, 200 ether, CLIFF, DURATION, true);
+        bytes32 id2 = vesting.createSchedule(beneficiary, 300 ether, CLIFF, DURATION, true);
+
+        assertEq(vesting.getScheduleCount(beneficiary), 3);
+
+        bytes32[] memory page1 = vesting.getBeneficiarySchedules(beneficiary, 0, 2);
+        assertEq(page1.length, 2);
+        assertEq(page1[0], id0);
+        assertEq(page1[1], id1);
+
+        bytes32[] memory page2 = vesting.getBeneficiarySchedules(beneficiary, 2, 5);
+        assertEq(page2.length, 1);
+        assertEq(page2[0], id2);
+
+        bytes32[] memory empty = vesting.getBeneficiarySchedules(beneficiary, 3, 2);
+        assertEq(empty.length, 0);
+    }
+
+    function testFuzz_MonotonicVestingAndConservation(
+        uint256 amount,
+        uint256 cliff,
+        uint256 duration,
+        uint256 t1,
+        uint256 t2
+    ) public {
         amount = bound(amount, 1, 10_000_000 ether);
         duration = bound(duration, 1 days, 10 * 365 days);
         cliff = bound(cliff, 0, duration);
-        elapsed = bound(elapsed, 0, duration * 2);
+        t1 = bound(t1, 0, duration * 2);
+        t2 = bound(t2, t1, duration * 2);
 
         token.mint(owner, amount);
+        uint256 startTs = block.timestamp;
         bytes32 id = vesting.createSchedule(beneficiary, amount, cliff, duration, true);
 
-        vm.warp(block.timestamp + elapsed);
+        vm.warp(startTs + t1);
+        uint256 vested1 = vesting.vestedAmount(id);
+        assertLe(vested1, amount);
 
-        uint256 vested = vesting.vestedAmount(id);
-        if (elapsed < cliff) {
-            assertEq(vested, 0);
-        } else if (elapsed >= duration) {
-            assertEq(vested, amount);
-        } else {
-            assertEq(vested, (amount * elapsed) / duration);
-        }
-    }
-
-    function testFuzz_RevokePreservesVested(uint256 amount, uint256 elapsed) public {
-        amount = bound(amount, 1, 10_000_000 ether);
-        elapsed = bound(elapsed, CLIFF, DURATION);
-
-        token.mint(owner, amount);
-        bytes32 id = vesting.createSchedule(beneficiary, amount, CLIFF, DURATION, true);
-
-        vm.warp(block.timestamp + elapsed);
-        uint256 expectedVested = vesting.vestedAmount(id);
-
-        vesting.revoke(id);
-
-        assertEq(vesting.vestedAmount(id), expectedVested);
-        assertEq(vesting.claimableAmount(id), expectedVested);
-
-        if (expectedVested > 0) {
+        if (vested1 > 0) {
             vm.prank(beneficiary);
             vesting.claim(id);
-            assertEq(token.balanceOf(beneficiary), expectedVested);
         }
+
+        vm.warp(startTs + t2);
+        uint256 vested2 = vesting.vestedAmount(id);
+        assertGe(vested2, vested1); // monotonic vesting
+        assertLe(vested2, amount);
+
+        TokenVesting.VestingSchedule memory s = vesting.getSchedule(id);
+        assertLe(s.claimedAmount, vested2);
+        assertLe(vested2, s.totalAmount);
+
+        // Token conservation: contract balance + beneficiary balance == totalAmount
+        assertEq(token.balanceOf(address(vesting)) + token.balanceOf(beneficiary), amount);
+    }
+
+    function testFuzz_RevokePreservesVestedAndSolvency(uint256 amount, uint256 elapsed, uint256 postRevokeElapsed)
+        public
+    {
+        amount = bound(amount, 1, 10_000_000 ether);
+        elapsed = bound(elapsed, 0, DURATION * 2);
+        postRevokeElapsed = bound(postRevokeElapsed, 0, DURATION * 2);
+
+        token.mint(owner, amount);
+        uint256 startTs = block.timestamp;
+        bytes32 id = vesting.createSchedule(beneficiary, amount, CLIFF, DURATION, true);
+
+        vm.warp(startTs + elapsed);
+        uint256 ownerBefore = token.balanceOf(owner);
+        uint256 vestedAtRevoke = vesting.vestedAmount(id);
+
+        vesting.revoke(id);
+        uint256 ownerReturned = token.balanceOf(owner) - ownerBefore;
+
+        vm.warp(startTs + elapsed + postRevokeElapsed);
+        assertEq(vesting.vestedAmount(id), vestedAtRevoke);
+        assertGe(token.balanceOf(address(vesting)), vesting.claimableAmount(id)); // solvency
+
+        if (vesting.claimableAmount(id) > 0) {
+            vm.prank(beneficiary);
+            vesting.claim(id);
+        }
+
+        assertEq(token.balanceOf(address(vesting)) + ownerReturned + token.balanceOf(beneficiary), amount);
     }
 }

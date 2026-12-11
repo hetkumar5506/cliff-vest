@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-pragma solidity ^0.8.24;
+pragma solidity ^0.8.28;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
@@ -18,6 +18,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         uint256 start;
         uint256 cliffDuration;
         uint256 vestingDuration;
+        uint256 revokedAt;
         bool revocable;
         bool revoked;
     }
@@ -63,6 +64,11 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         token = IERC20(token_);
     }
 
+    /// @dev Reverts with custom Unauthorized() instead of OpenZeppelin's OwnableUnauthorizedAccount.
+    function _checkOwner() internal view override {
+        if (owner() != _msgSender()) revert Unauthorized();
+    }
+
     /// @notice Creates a new vesting schedule and pulls tokens from the owner.
     /// @param beneficiary Address that will receive vested tokens.
     /// @param totalAmount Total token amount (in wei) allocated to the schedule.
@@ -82,7 +88,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         if (vestingDuration == 0) revert InvalidDuration();
         if (cliffDuration > vestingDuration) revert CliffExceedsDuration();
 
-        scheduleId = keccak256(abi.encodePacked(beneficiary, block.timestamp, _scheduleNonce++));
+        scheduleId = keccak256(abi.encode(beneficiary, block.timestamp, _scheduleNonce++));
 
         token.safeTransferFrom(msg.sender, address(this), totalAmount);
 
@@ -93,6 +99,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
             start: block.timestamp,
             cliffDuration: cliffDuration,
             vestingDuration: vestingDuration,
+            revokedAt: 0,
             revocable: revocable,
             revoked: false
         });
@@ -104,17 +111,33 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         );
     }
 
+    /// @notice Returns whether a vesting schedule exists.
+    /// @param scheduleId Identifier of the vesting schedule.
+    /// @return True if the schedule exists, false otherwise.
+    function exists(bytes32 scheduleId) external view returns (bool) {
+        return schedules[scheduleId].beneficiary != address(0);
+    }
+
+    /// @notice Returns the full VestingSchedule struct for a given schedule ID.
+    /// @param scheduleId Identifier of the vesting schedule.
+    /// @return The VestingSchedule struct.
+    function getSchedule(bytes32 scheduleId) external view returns (VestingSchedule memory) {
+        return schedules[scheduleId];
+    }
+
     /// @notice Returns the total amount of tokens vested for a schedule at the current timestamp.
+    /// @dev Caps evaluation time at `revokedAt` if the schedule has been revoked, preserving `totalAmount`.
     /// @param scheduleId Identifier of the vesting schedule.
     /// @return Amount of vested tokens (in wei).
     function vestedAmount(bytes32 scheduleId) public view returns (uint256) {
         VestingSchedule storage s = schedules[scheduleId];
         if (s.totalAmount == 0) return 0;
-        if (s.revoked) return s.totalAmount;
-        if (block.timestamp < s.start + s.cliffDuration) return 0;
-        if (block.timestamp >= s.start + s.vestingDuration) return s.totalAmount;
 
-        uint256 elapsed = block.timestamp - s.start;
+        uint256 effectiveTime = s.revoked ? s.revokedAt : block.timestamp;
+        if (effectiveTime < s.start + s.cliffDuration) return 0;
+        if (effectiveTime >= s.start + s.vestingDuration) return s.totalAmount;
+
+        uint256 elapsed = effectiveTime - s.start;
         return (s.totalAmount * elapsed) / s.vestingDuration;
     }
 
@@ -141,25 +164,35 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     }
 
     /// @notice Revokes a revocable schedule, returning unvested tokens to the owner.
-    /// @dev Preserves all already-vested tokens for the beneficiary to claim.
+    /// @dev Preserves `totalAmount` and all already-vested tokens for the beneficiary to claim.
     /// @param scheduleId Identifier of the vesting schedule.
-    function revoke(bytes32 scheduleId) external onlyOwner nonReentrant {
+    function revoke(bytes32 scheduleId) external nonReentrant onlyOwner {
         VestingSchedule storage s = schedules[scheduleId];
         if (s.beneficiary == address(0)) revert ScheduleNotFound();
         if (!s.revocable) revert NotRevocable();
         if (s.revoked) revert AlreadyRevoked();
 
+        address currentOwner = owner();
+        if (currentOwner == address(0)) revert ZeroAddress();
+
         uint256 vested = vestedAmount(scheduleId);
         uint256 unvested = s.totalAmount - vested;
 
         s.revoked = true;
-        s.totalAmount = vested;
+        s.revokedAt = block.timestamp;
 
         if (unvested > 0) {
-            token.safeTransfer(owner(), unvested);
+            token.safeTransfer(currentOwner, unvested);
         }
 
         emit ScheduleRevoked(scheduleId, s.beneficiary, unvested);
+    }
+
+    /// @notice Returns the number of vesting schedules associated with a beneficiary.
+    /// @param beneficiary Address of the beneficiary.
+    /// @return Number of schedules.
+    function getScheduleCount(address beneficiary) external view returns (uint256) {
+        return _beneficiarySchedules[beneficiary].length;
     }
 
     /// @notice Returns all schedule IDs associated with a beneficiary.
@@ -167,5 +200,30 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     /// @return Array of schedule IDs.
     function getBeneficiarySchedules(address beneficiary) external view returns (bytes32[] memory) {
         return _beneficiarySchedules[beneficiary];
+    }
+
+    /// @notice Returns a paginated slice of schedule IDs associated with a beneficiary.
+    /// @param beneficiary Address of the beneficiary.
+    /// @param offset Starting index in the beneficiary's schedule list.
+    /// @param limit Maximum number of schedule IDs to return.
+    /// @return result Paginated array of schedule IDs.
+    function getBeneficiarySchedules(address beneficiary, uint256 offset, uint256 limit)
+        external
+        view
+        returns (bytes32[] memory result)
+    {
+        bytes32[] storage all = _beneficiarySchedules[beneficiary];
+        if (offset >= all.length || limit == 0) {
+            return new bytes32[](0);
+        }
+        uint256 end = offset + limit;
+        if (end > all.length) {
+            end = all.length;
+        }
+        uint256 size = end - offset;
+        result = new bytes32[](size);
+        for (uint256 i = 0; i < size; i++) {
+            result[i] = all[offset + i];
+        }
     }
 }

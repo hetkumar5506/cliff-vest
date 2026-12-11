@@ -1,66 +1,36 @@
-## Foundry
+# CliffVest Smart Contracts
 
-**Foundry is a blazing fast, portable and modular toolkit for Ethereum application development written in Rust.**
+Foundry workspace for **CliffVest**, an on-chain linear token vesting protocol on Ethereum Sepolia.
 
-Foundry consists of:
+## Contracts
 
-- **Forge**: Ethereum testing framework (like Truffle, Hardhat and DappTools).
-- **Cast**: Swiss army knife for interacting with EVM smart contracts, sending transactions and getting chain data.
-- **Anvil**: Local Ethereum node, akin to Ganache, Hardhat Network.
-- **Chisel**: Fast, utilitarian, and verbose solidity REPL.
+- `src/MockToken.sol` — Mintable ERC-20 token (`VEST`, 18 decimals) for Sepolia testing.
+- `src/TokenVesting.sol` — Linear token vesting with cliff duration, owner-revocable schedules (`revokedAt` timestamp cap preserving `totalAmount`), `ReentrancyGuard`, `SafeERC20`, and paginated schedule queries.
 
-## Documentation
+## Setup
 
-https://book.getfoundry.sh/
-
-## Usage
-
-### Build
-
-```shell
-$ forge build
+```bash
+forge install
+cp .env.example .env
 ```
 
-### Test
+## Build & Test
 
-```shell
-$ forge test
+```bash
+forge build
+forge test -vvv
+forge snapshot
+forge fmt --check
 ```
 
-### Format
+## Deploy to Sepolia
 
-```shell
-$ forge fmt
+```bash
+forge script script/Deploy.s.sol:Deploy --rpc-url sepolia --broadcast --verify
 ```
 
-### Gas Snapshots
+## Sync ABIs to Frontend
 
-```shell
-$ forge snapshot
-```
-
-### Anvil
-
-```shell
-$ anvil
-```
-
-### Deploy
-
-```shell
-$ forge script script/Counter.s.sol:CounterScript --rpc-url <your_rpc_url> --private-key <your_private_key>
-```
-
-### Cast
-
-```shell
-$ cast <subcommand>
-```
-
-### Help
-
-```shell
-$ forge --help
-$ anvil --help
-$ cast --help
+```bash
+bash script/sync-abi.sh
 ```
