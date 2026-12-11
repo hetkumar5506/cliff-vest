@@ -1,32 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { parseAbiItem } from "viem";
 import { usePublicClient } from "wagmi";
-import { VESTING_ADDRESS, VESTING_DEPLOY_BLOCK } from "@/lib/contracts";
+import { VESTING_ADDRESS } from "@/lib/contracts";
 import { formatTokenAmount, shortenAddress } from "@/lib/format";
-
-interface ActivityEvent {
-  type: "ScheduleCreated" | "TokensClaimed" | "ScheduleRevoked";
-  scheduleId: string;
-  beneficiary: string;
-  amount: bigint;
-  blockNumber: bigint;
-  logIndex: number;
-  txHash: string;
-}
-
-const CHUNK_SIZE = 10_000n;
-
-const SCHEDULE_CREATED = parseAbiItem(
-  "event ScheduleCreated(bytes32 indexed scheduleId, address indexed beneficiary, uint256 totalAmount, uint256 start, uint256 cliffDuration, uint256 vestingDuration, bool revocable)"
-);
-const TOKENS_CLAIMED = parseAbiItem(
-  "event TokensClaimed(bytes32 indexed scheduleId, address indexed beneficiary, uint256 amount)"
-);
-const SCHEDULE_REVOKED = parseAbiItem(
-  "event ScheduleRevoked(bytes32 indexed scheduleId, address indexed beneficiary, uint256 unvestedReturned)"
-);
+import { fetchVestingLogs, type ActivityEvent } from "@/lib/logs";
 
 export function ActivityFeed({ refreshKey }: { refreshKey: number }) {
   const publicClient = usePublicClient();
@@ -39,77 +17,7 @@ export function ActivityFeed({ refreshKey }: { refreshKey: number }) {
     setLoading(true);
     setError(null);
     try {
-      const latest = await publicClient.getBlockNumber();
-      const startBlock =
-        VESTING_DEPLOY_BLOCK > 0n
-          ? VESTING_DEPLOY_BLOCK
-          : latest > 50_000n
-            ? latest - 50_000n
-            : 0n;
-      const collected: ActivityEvent[] = [];
-
-      for (let from = startBlock; from <= latest; from += CHUNK_SIZE) {
-        const to = from + CHUNK_SIZE - 1n > latest ? latest : from + CHUNK_SIZE - 1n;
-        const [created, claimed, revoked] = await Promise.all([
-          publicClient.getLogs({
-            address: VESTING_ADDRESS,
-            event: SCHEDULE_CREATED,
-            fromBlock: from,
-            toBlock: to,
-          }),
-          publicClient.getLogs({
-            address: VESTING_ADDRESS,
-            event: TOKENS_CLAIMED,
-            fromBlock: from,
-            toBlock: to,
-          }),
-          publicClient.getLogs({
-            address: VESTING_ADDRESS,
-            event: SCHEDULE_REVOKED,
-            fromBlock: from,
-            toBlock: to,
-          }),
-        ]);
-
-        for (const log of created) {
-          collected.push({
-            type: "ScheduleCreated",
-            scheduleId: log.args.scheduleId ?? "",
-            beneficiary: log.args.beneficiary ?? "",
-            amount: log.args.totalAmount ?? 0n,
-            blockNumber: log.blockNumber,
-            logIndex: log.logIndex,
-            txHash: log.transactionHash,
-          });
-        }
-        for (const log of claimed) {
-          collected.push({
-            type: "TokensClaimed",
-            scheduleId: log.args.scheduleId ?? "",
-            beneficiary: log.args.beneficiary ?? "",
-            amount: log.args.amount ?? 0n,
-            blockNumber: log.blockNumber,
-            logIndex: log.logIndex,
-            txHash: log.transactionHash,
-          });
-        }
-        for (const log of revoked) {
-          collected.push({
-            type: "ScheduleRevoked",
-            scheduleId: log.args.scheduleId ?? "",
-            beneficiary: log.args.beneficiary ?? "",
-            amount: log.args.unvestedReturned ?? 0n,
-            blockNumber: log.blockNumber,
-            logIndex: log.logIndex,
-            txHash: log.transactionHash,
-          });
-        }
-      }
-
-      collected.sort((a, b) => {
-        if (b.blockNumber !== a.blockNumber) return b.blockNumber > a.blockNumber ? 1 : -1;
-        return b.logIndex - a.logIndex;
-      });
+      const collected = await fetchVestingLogs(publicClient, VESTING_ADDRESS);
       setEvents(collected);
     } catch {
       setError("Failed to load on-chain event logs. Check RPC connectivity.");

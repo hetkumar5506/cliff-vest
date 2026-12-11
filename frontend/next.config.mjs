@@ -1,7 +1,7 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   webpack: (config) => {
-    // Optional wagmi/viem connector & tempo peers not installed in this app
+    // Optional @wagmi/connectors & viem/tempo peers not installed in this app
     config.resolve.alias = {
       ...config.resolve.alias,
       "@safe-global/safe-apps-sdk": false,

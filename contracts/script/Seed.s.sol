@@ -14,8 +14,8 @@ contract Seed is Script {
         address beneficiary = vm.envAddress("SEED_BENEFICIARY");
 
         uint256 amount = 100_000 ether;
-        uint256 cliffDuration = 7 days;
-        uint256 vestingDuration = 90 days;
+        uint256 cliffDuration = vm.envOr("SEED_CLIFF_SECONDS", uint256(0));
+        uint256 vestingDuration = vm.envOr("SEED_DURATION_SECONDS", uint256(7 days));
 
         vm.startBroadcast();
         MockToken(tokenAddr).approve(vestingAddr, amount);

@@ -24,7 +24,7 @@ function WalletAvatar({ address }: { address: string }) {
 export function Header() {
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
-  const { switchChain, isPending: isSwitching } = useSwitchChain();
+  const { switchChainAsync, isPending: isSwitching } = useSwitchChain();
   const { connect, connectors, isPending } = useConnect();
   const { disconnect } = useDisconnect();
   const { theme, toggleTheme } = useTheme();
@@ -32,6 +32,36 @@ export function Header() {
   const popoverRef = useRef<HTMLDivElement>(null);
 
   const isWrongNetwork = isConnected && chainId !== TARGET_CHAIN.id;
+
+  const handleSwitchNetwork = async () => {
+    try {
+      await switchChainAsync({ chainId: TARGET_CHAIN.id });
+    } catch (err: unknown) {
+      const code = (err as { code?: number })?.code;
+      const eth = (window as { ethereum?: { request: (args: unknown) => Promise<unknown> } })
+        .ethereum;
+      if (code === 4902 && eth) {
+        try {
+          await eth.request({
+            method: "wallet_addEthereumChain",
+            params: [
+              {
+                chainId: `0x${TARGET_CHAIN.id.toString(16)}`,
+                chainName: TARGET_CHAIN.name,
+                nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+                rpcUrls:
+                  TARGET_CHAIN.id === 31337
+                    ? ["http://127.0.0.1:8545"]
+                    : ["https://ethereum-sepolia-rpc.publicnode.com"],
+              },
+            ],
+          });
+        } catch {
+          // User rejected adding network
+        }
+      }
+    }
+  };
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -93,7 +123,7 @@ export function Header() {
             <button
               type="button"
               disabled={isSwitching}
-              onClick={() => switchChain({ chainId: TARGET_CHAIN.id })}
+              onClick={handleSwitchNetwork}
               className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--danger-line)] bg-[var(--danger-soft)] px-3.5 text-xs font-medium text-[var(--danger)] transition-opacity hover:opacity-90 disabled:opacity-50"
             >
               {isSwitching ? "Switching…" : `Switch to ${TARGET_CHAIN.name}`}

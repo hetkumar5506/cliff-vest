@@ -20,7 +20,13 @@ export default function HomePage() {
       txHash?: `0x${string}`;
     }) => {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
-      setToasts((prev) => [...prev.slice(-3), { id, ...toast }]);
+      setToasts((prev) => {
+        const filtered =
+          toast.txHash && toast.variant !== "pending"
+            ? prev.filter((t) => !(t.variant === "pending" && t.txHash === toast.txHash))
+            : prev;
+        return [...filtered.slice(-3), { id, ...toast }];
+      });
       if (toast.variant !== "pending") {
         setTimeout(() => {
           setToasts((prev) => prev.filter((t) => t.id !== id));

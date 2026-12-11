@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { isAddress, parseAbiItem, parseUnits, type Address } from "viem";
+import { isAddress, parseUnits, type Address } from "viem";
 import { useAccount, usePublicClient, useReadContract, useWriteContract } from "wagmi";
 import { mockTokenAbi } from "@/lib/abi/mockToken";
 import { tokenVestingAbi } from "@/lib/abi/tokenVesting";
-import { TOKEN_ADDRESS, VESTING_ADDRESS, VESTING_DEPLOY_BLOCK } from "@/lib/contracts";
+import { TOKEN_ADDRESS, VESTING_ADDRESS } from "@/lib/contracts";
 import { formatTokenAmount, parseContractError, shortenAddress } from "@/lib/format";
+import { fetchScheduleCreatedIds } from "@/lib/logs";
 import type { ToastVariant } from "@/components/Toast";
 
 interface RevocableRow {
@@ -15,10 +16,6 @@ interface RevocableRow {
   totalAmount: bigint;
   revoked: boolean;
 }
-
-const SCHEDULE_CREATED = parseAbiItem(
-  "event ScheduleCreated(bytes32 indexed scheduleId, address indexed beneficiary, uint256 totalAmount, uint256 start, uint256 cliffDuration, uint256 vestingDuration, bool revocable)"
-);
 
 export function AdminPanel({
   refreshKey,
@@ -63,22 +60,7 @@ export function AdminPanel({
   const loadRevocableSchedules = useCallback(async () => {
     if (!publicClient || !VESTING_ADDRESS || !isOwner) return;
     try {
-      const latest = await publicClient.getBlockNumber();
-      const fromBlock =
-        VESTING_DEPLOY_BLOCK > 0n
-          ? VESTING_DEPLOY_BLOCK
-          : latest > 50_000n
-            ? latest - 50_000n
-            : 0n;
-      const logs = await publicClient.getLogs({
-        address: VESTING_ADDRESS,
-        event: SCHEDULE_CREATED,
-        fromBlock,
-        toBlock: latest,
-      });
-      const ids = logs
-        .filter((l) => l.args.revocable && l.args.scheduleId)
-        .map((l) => l.args.scheduleId as `0x${string}`);
+      const ids = await fetchScheduleCreatedIds(publicClient, VESTING_ADDRESS);
 
       if (ids.length === 0) {
         setRevocableRows([]);

@@ -1,6 +1,6 @@
 # CliffVest Frontend
 
-Next.js 14 (App Router) + TypeScript + `wagmi` v2 + `viem` + Tailwind CSS + `framer-motion` + `reicon-react` dashboard for **CliffVest** on Ethereum Sepolia (and local Anvil `31337`).
+Next.js 14 (App Router) + TypeScript + `wagmi` (v3) + `viem` + Tailwind CSS + `framer-motion` + `reicon-react` dashboard for **CliffVest** on Ethereum Sepolia (and local Anvil `31337`).
 
 ## Setup
 
