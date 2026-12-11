@@ -7,10 +7,11 @@ Foundry workspace for **CliffVest**, an on-chain linear token vesting protocol o
 - `src/MockToken.sol` — Mintable ERC-20 token (`VEST`, 18 decimals) for Sepolia testing.
 - `src/TokenVesting.sol` — Linear token vesting with cliff duration, owner-revocable schedules (`revokedAt` timestamp cap preserving `totalAmount`), `ReentrancyGuard`, `SafeERC20`, and paginated schedule queries.
 
-## Setup
+## Setup (Fresh Clone)
 
 ```bash
-forge install
+cd contracts
+forge install --no-git foundry-rs/forge-std OpenZeppelin/openzeppelin-contracts
 cp .env.example .env
 ```
 
@@ -25,8 +26,16 @@ forge fmt --check
 
 ## Deploy to Sepolia
 
+Import a keystore wallet once (never store raw private keys in `.env`):
+
 ```bash
-forge script script/Deploy.s.sol:Deploy --rpc-url sepolia --broadcast --verify
+cast wallet import cliffvest-deployer --interactive
+```
+
+Then deploy and verify:
+
+```bash
+forge script script/Deploy.s.sol --rpc-url $SEPOLIA_RPC_URL --account cliffvest-deployer --broadcast --verify
 ```
 
 ## Sync ABIs to Frontend

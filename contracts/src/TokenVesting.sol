@@ -43,6 +43,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     error NotRevocable();
     error AlreadyRevoked();
     error Unauthorized();
+    error NotOwner();
     error ScheduleNotFound();
 
     event ScheduleCreated(
@@ -64,9 +65,9 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         token = IERC20(token_);
     }
 
-    /// @dev Reverts with custom Unauthorized() instead of OpenZeppelin's OwnableUnauthorizedAccount.
+    /// @dev Reverts with custom NotOwner() instead of OpenZeppelin's OwnableUnauthorizedAccount.
     function _checkOwner() internal view override {
-        if (owner() != _msgSender()) revert Unauthorized();
+        if (owner() == address(0) || owner() != _msgSender()) revert NotOwner();
     }
 
     /// @notice Creates a new vesting schedule and pulls tokens from the owner.
@@ -172,9 +173,6 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         if (!s.revocable) revert NotRevocable();
         if (s.revoked) revert AlreadyRevoked();
 
-        address currentOwner = owner();
-        if (currentOwner == address(0)) revert ZeroAddress();
-
         uint256 vested = vestedAmount(scheduleId);
         uint256 unvested = s.totalAmount - vested;
 
@@ -182,7 +180,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         s.revokedAt = block.timestamp;
 
         if (unvested > 0) {
-            token.safeTransfer(currentOwner, unvested);
+            token.safeTransfer(owner(), unvested);
         }
 
         emit ScheduleRevoked(scheduleId, s.beneficiary, unvested);

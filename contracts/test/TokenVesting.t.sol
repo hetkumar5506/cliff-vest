@@ -68,7 +68,7 @@ contract TokenVestingTest is Test {
 
     function test_RevertCreateSchedule_Unauthorized() public {
         vm.prank(stranger);
-        vm.expectRevert(TokenVesting.Unauthorized.selector);
+        vm.expectRevert(TokenVesting.NotOwner.selector);
         vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
     }
 
@@ -106,6 +106,22 @@ contract TokenVestingTest is Test {
         vm.warp(startTs + DURATION);
         assertEq(vesting.vestedAmount(id), ALLOCATION);
         assertEq(vesting.claimableAmount(id), ALLOCATION);
+    }
+
+    function test_DeterministicMidpointClaim() public {
+        uint256 evenDuration = 360 days;
+        uint256 startTs = block.timestamp;
+        bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, evenDuration, true);
+
+        vm.warp(startTs + evenDuration / 2);
+        uint256 expected = ALLOCATION / 2;
+        assertEq(vesting.vestedAmount(id), expected);
+        assertEq(vesting.claimableAmount(id), expected);
+
+        vm.prank(beneficiary);
+        vesting.claim(id);
+        assertEq(token.balanceOf(beneficiary), expected);
+        assertEq(vesting.claimableAmount(id), 0);
     }
 
     function test_SequentialPartialClaims() public {
@@ -189,7 +205,7 @@ contract TokenVestingTest is Test {
         bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, false);
 
         vm.prank(stranger);
-        vm.expectRevert(TokenVesting.Unauthorized.selector);
+        vm.expectRevert(TokenVesting.NotOwner.selector);
         vesting.revoke(id);
 
         vm.expectRevert(TokenVesting.NotRevocable.selector);
