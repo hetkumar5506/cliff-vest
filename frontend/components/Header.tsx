@@ -1,0 +1,115 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { useAccount, useConnect, useDisconnect } from "wagmi";
+import { Moon, Sun, Wallet } from "reicon-react";
+import { useTheme } from "@/components/Providers";
+import { shortenAddress } from "@/lib/format";
+
+function WalletAvatar({ address }: { address: string }) {
+  const hue = parseInt(address.slice(2, 6), 16) % 360;
+  const hue2 = (hue + 60) % 360;
+  return (
+    <span
+      aria-hidden="true"
+      className="inline-block h-6 w-6 shrink-0 rounded-full border border-[var(--border)]"
+      style={{
+        background: `linear-gradient(135deg, oklch(0.68 0.17 ${hue}), oklch(0.55 0.19 ${hue2}))`,
+      }}
+    />
+  );
+}
+
+export function Header() {
+  const { address, isConnected } = useAccount();
+  const { connect, connectors, isPending } = useConnect();
+  const { disconnect } = useDisconnect();
+  const { theme, toggleTheme } = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    const handleClickOutside = (e: MouseEvent) => {
+      if (popoverRef.current && !popoverRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("mousedown", handleClickOutside);
+    };
+  }, [menuOpen]);
+
+  return (
+    <header className="sticky top-0 z-30 border-b border-[var(--border)] bg-[var(--bg)]/90 backdrop-blur-md">
+      <div className="mx-auto flex h-16 max-w-5xl items-center justify-between px-4 sm:px-6">
+        <div className="flex items-center gap-3">
+          <span className="text-lg font-semibold tracking-tight text-[var(--text)]">
+            CliffVest
+          </span>
+          <span className="rounded-full border border-[var(--border)] bg-[var(--surface-muted)] px-2.5 py-0.5 text-xs font-medium text-[var(--text-muted)]">
+            Sepolia
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={toggleTheme}
+            aria-label="Toggle color theme"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-[var(--border)] bg-[var(--surface)] text-[var(--text-muted)] transition-colors hover:text-[var(--text)]"
+          >
+            {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
+
+          {!isConnected ? (
+            <button
+              type="button"
+              disabled={isPending || connectors.length === 0}
+              onClick={() => connect({ connector: connectors[0] })}
+              className="inline-flex h-9 items-center gap-2 rounded-lg bg-[var(--accent)] px-3.5 text-sm font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
+            >
+              <Wallet className="h-4 w-4" />
+              <span>{isPending ? "Connecting…" : "Connect Wallet"}</span>
+            </button>
+          ) : (
+            <div className="relative" ref={popoverRef}>
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-expanded={menuOpen}
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] px-3 text-sm font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface-muted)]"
+              >
+                {address && <WalletAvatar address={address} />}
+                <span className="font-mono text-xs">{address ? shortenAddress(address) : ""}</span>
+              </button>
+
+              {menuOpen && (
+                <div className="absolute right-0 mt-2 w-56 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-3 shadow-xl">
+                  <p className="text-xs text-[var(--text-muted)]">Connected on Sepolia</p>
+                  <p className="mt-1 truncate font-mono text-xs text-[var(--text)]">{address}</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      disconnect();
+                      setMenuOpen(false);
+                    }}
+                    className="mt-3 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-muted)] px-3 py-1.5 text-xs font-medium text-[var(--danger)] transition-colors hover:opacity-80"
+                  >
+                    Disconnect
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

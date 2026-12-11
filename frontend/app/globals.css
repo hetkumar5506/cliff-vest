@@ -1,0 +1,42 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: oklch(0.985 0.004 250);
+  --surface: oklch(1 0 0);
+  --surface-muted: oklch(0.955 0.006 250);
+  --border: oklch(0.89 0.008 250);
+  --text: oklch(0.16 0.015 250);
+  --text-muted: oklch(0.46 0.015 250);
+  --accent: oklch(0.52 0.19 255);
+  --accent-fg: oklch(0.99 0 0);
+  --success: oklch(0.55 0.16 155);
+  --warning: oklch(0.68 0.16 75);
+  --danger: oklch(0.56 0.2 25);
+}
+
+.dark {
+  --bg: oklch(0.14 0.012 255);
+  --surface: oklch(0.18 0.014 255);
+  --surface-muted: oklch(0.22 0.016 255);
+  --border: oklch(0.28 0.018 255);
+  --text: oklch(0.96 0.006 250);
+  --text-muted: oklch(0.66 0.014 250);
+  --accent: oklch(0.66 0.18 250);
+  --accent-fg: oklch(0.13 0.015 255);
+  --success: oklch(0.68 0.16 155);
+  --warning: oklch(0.76 0.15 75);
+  --danger: oklch(0.64 0.2 25);
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans), system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}

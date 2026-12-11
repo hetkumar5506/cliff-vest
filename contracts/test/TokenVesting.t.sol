@@ -221,17 +221,48 @@ contract TokenVestingTest is Test {
 
         assertEq(vesting.getScheduleCount(beneficiary), 3);
 
-        bytes32[] memory page1 = vesting.getBeneficiarySchedules(beneficiary, 0, 2);
+        bytes32[] memory page1 = vesting.getBeneficiarySchedulesPaginated(beneficiary, 0, 2);
         assertEq(page1.length, 2);
         assertEq(page1[0], id0);
         assertEq(page1[1], id1);
 
-        bytes32[] memory page2 = vesting.getBeneficiarySchedules(beneficiary, 2, 5);
+        bytes32[] memory page2 = vesting.getBeneficiarySchedulesPaginated(beneficiary, 2, 5);
         assertEq(page2.length, 1);
         assertEq(page2[0], id2);
 
-        bytes32[] memory empty = vesting.getBeneficiarySchedules(beneficiary, 3, 2);
+        bytes32[] memory empty = vesting.getBeneficiarySchedulesPaginated(beneficiary, 3, 2);
         assertEq(empty.length, 0);
+
+        bytes32[] memory zeroLimit = vesting.getBeneficiarySchedulesPaginated(beneficiary, 0, 0);
+        assertEq(zeroLimit.length, 0);
+    }
+
+    function test_RevertOwnerCallAfterRenounce() public {
+        bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
+        vesting.renounceOwnership();
+
+        vm.expectRevert(TokenVesting.NotOwner.selector);
+        vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
+
+        vm.expectRevert(TokenVesting.NotOwner.selector);
+        vesting.revoke(id);
+    }
+
+    function test_RevertClaim_UnknownId() public {
+        vm.prank(beneficiary);
+        vm.expectRevert(TokenVesting.Unauthorized.selector);
+        vesting.claim(keccak256("unknown"));
+    }
+
+    function test_CliffEqualsVestingDuration() public {
+        uint256 startTs = block.timestamp;
+        bytes32 id = vesting.createSchedule(beneficiary, ALLOCATION, DURATION, DURATION, true);
+
+        vm.warp(startTs + DURATION - 1);
+        assertEq(vesting.vestedAmount(id), 0);
+
+        vm.warp(startTs + DURATION);
+        assertEq(vesting.vestedAmount(id), ALLOCATION);
     }
 
     function testFuzz_MonotonicVestingAndConservation(

@@ -5,6 +5,7 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 /// @title TokenVesting
 /// @notice On-chain linear token vesting with cliff, revocation, and deterministic schedule IDs.
@@ -67,7 +68,8 @@ contract TokenVesting is Ownable, ReentrancyGuard {
 
     /// @dev Reverts with custom NotOwner() instead of OpenZeppelin's OwnableUnauthorizedAccount.
     function _checkOwner() internal view override {
-        if (owner() == address(0) || owner() != _msgSender()) revert NotOwner();
+        address currentOwner = owner();
+        if (currentOwner == address(0) || currentOwner != _msgSender()) revert NotOwner();
     }
 
     /// @notice Creates a new vesting schedule and pulls tokens from the owner.
@@ -139,7 +141,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
         if (effectiveTime >= s.start + s.vestingDuration) return s.totalAmount;
 
         uint256 elapsed = effectiveTime - s.start;
-        return (s.totalAmount * elapsed) / s.vestingDuration;
+        return Math.mulDiv(s.totalAmount, elapsed, s.vestingDuration);
     }
 
     /// @notice Returns the amount of tokens currently available to claim for a schedule.
@@ -205,7 +207,7 @@ contract TokenVesting is Ownable, ReentrancyGuard {
     /// @param offset Starting index in the beneficiary's schedule list.
     /// @param limit Maximum number of schedule IDs to return.
     /// @return result Paginated array of schedule IDs.
-    function getBeneficiarySchedules(address beneficiary, uint256 offset, uint256 limit)
+    function getBeneficiarySchedulesPaginated(address beneficiary, uint256 offset, uint256 limit)
         external
         view
         returns (bytes32[] memory result)

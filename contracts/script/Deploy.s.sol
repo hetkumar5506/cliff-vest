@@ -6,7 +6,7 @@ import {MockToken} from "../src/MockToken.sol";
 import {TokenVesting} from "../src/TokenVesting.sol";
 
 /// @title Deploy
-/// @notice Deploys MockToken (VEST) and TokenVesting to the target network.
+/// @notice Deploys MockToken (VEST) and TokenVesting, and writes deployments/<chainId>.json.
 contract Deploy is Script {
     uint256 public constant INITIAL_SUPPLY = 10_000_000 ether;
 
@@ -15,6 +15,14 @@ contract Deploy is Script {
         token = new MockToken(INITIAL_SUPPLY);
         vesting = new TokenVesting(address(token));
         vm.stopBroadcast();
+
+        string memory root = "deployment";
+        vm.serializeAddress(root, "token", address(token));
+        vm.serializeAddress(root, "vesting", address(vesting));
+        string memory json = vm.serializeUint(root, "deployBlock", block.number);
+
+        string memory path = string.concat("deployments/", vm.toString(block.chainid), ".json");
+        vm.writeJson(json, path);
 
         console2.log("MockToken deployed at:", address(token));
         console2.log("TokenVesting deployed at:", address(vesting));
