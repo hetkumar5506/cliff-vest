@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { BaseError } from "viem";
 import { useAccount, useChainId, useConnect, useDisconnect, useSwitchChain } from "wagmi";
 import { Moon, Sun, Wallet } from "reicon-react";
 import { useTheme } from "@/components/Providers";
 import { shortenAddress } from "@/lib/format";
 import { TARGET_CHAIN } from "@/lib/wagmi";
+import type { ToastVariant } from "@/components/Toast";
 
 function WalletAvatar({ address }: { address: string }) {
   const hue = parseInt(address.slice(2, 6), 16) % 360;
@@ -21,7 +23,15 @@ function WalletAvatar({ address }: { address: string }) {
   );
 }
 
-export function Header() {
+export function Header({
+  onToast,
+}: {
+  onToast?: (t: {
+    title: string;
+    description?: string;
+    variant: ToastVariant;
+  }) => void;
+}) {
   const { address, isConnected } = useAccount();
   const chainId = useChainId();
   const { switchChainAsync, isPending: isSwitching } = useSwitchChain();
@@ -37,10 +47,14 @@ export function Header() {
     try {
       await switchChainAsync({ chainId: TARGET_CHAIN.id });
     } catch (err: unknown) {
-      const code = (err as { code?: number })?.code;
+      const is4902 =
+        err instanceof BaseError
+          ? Boolean(err.walk((e) => (e as { code?: number })?.code === 4902))
+          : (err as { code?: number })?.code === 4902;
+
       const eth = (window as { ethereum?: { request: (args: unknown) => Promise<unknown> } })
         .ethereum;
-      if (code === 4902 && eth) {
+      if (is4902 && eth) {
         try {
           await eth.request({
             method: "wallet_addEthereumChain",
@@ -56,9 +70,20 @@ export function Header() {
               },
             ],
           });
-        } catch {
-          // User rejected adding network
+          await switchChainAsync({ chainId: TARGET_CHAIN.id });
+        } catch (addErr) {
+          onToast?.({
+            title: "Failed to add or switch network",
+            description: addErr instanceof Error ? addErr.message : "Rejected by wallet",
+            variant: "error",
+          });
         }
+      } else {
+        onToast?.({
+          title: "Network switch failed",
+          description: err instanceof BaseError ? err.shortMessage : "Please switch network in your wallet",
+          variant: "error",
+        });
       }
     }
   };

@@ -1,20 +1,19 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
-  webpack: (config) => {
-    // Optional @wagmi/connectors & viem/tempo peers not installed in this app
+  webpack: (config, { webpack }) => {
+    // Optional @wagmi/connectors peers not installed in this app
     config.resolve.alias = {
       ...config.resolve.alias,
       "@safe-global/safe-apps-sdk": false,
       "@safe-global/safe-apps-provider": false,
       "@walletconnect/ethereum-provider": false,
-      "@base-org/account": false,
-      "@coinbase/wallet-sdk": false,
-      "@metamask/connect-evm": false,
-      "mppx/client": false,
-      "porto": false,
-      "porto/internal": false,
-      "accounts": false,
     };
+    config.plugins.push(
+      new webpack.IgnorePlugin({
+        resourceRegExp:
+          /^(mppx\/client|@base-org\/account|@coinbase\/wallet-sdk|@metamask\/connect-evm|porto(\/internal)?|accounts)$/,
+      })
+    );
     return config;
   },
 };

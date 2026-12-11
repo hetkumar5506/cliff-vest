@@ -46,7 +46,7 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <Header />
+      <Header onToast={handleToast} />
       <main className="mx-auto max-w-5xl space-y-6 px-4 py-8 sm:px-6">
         {!isContractsConfigured ? (
           <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
