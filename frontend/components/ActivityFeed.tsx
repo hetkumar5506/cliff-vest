@@ -12,6 +12,7 @@ interface ActivityEvent {
   beneficiary: string;
   amount: bigint;
   blockNumber: bigint;
+  logIndex: number;
   txHash: string;
 }
 
@@ -31,13 +32,20 @@ export function ActivityFeed({ refreshKey }: { refreshKey: number }) {
   const publicClient = usePublicClient();
   const [events, setEvents] = useState<ActivityEvent[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   const loadLogs = useCallback(async () => {
     if (!publicClient || !VESTING_ADDRESS) return;
     setLoading(true);
+    setError(null);
     try {
       const latest = await publicClient.getBlockNumber();
-      const startBlock = VESTING_DEPLOY_BLOCK > 0n ? VESTING_DEPLOY_BLOCK : latest > 50_000n ? latest - 50_000n : 0n;
+      const startBlock =
+        VESTING_DEPLOY_BLOCK > 0n
+          ? VESTING_DEPLOY_BLOCK
+          : latest > 50_000n
+            ? latest - 50_000n
+            : 0n;
       const collected: ActivityEvent[] = [];
 
       for (let from = startBlock; from <= latest; from += CHUNK_SIZE) {
@@ -70,6 +78,7 @@ export function ActivityFeed({ refreshKey }: { refreshKey: number }) {
             beneficiary: log.args.beneficiary ?? "",
             amount: log.args.totalAmount ?? 0n,
             blockNumber: log.blockNumber,
+            logIndex: log.logIndex,
             txHash: log.transactionHash,
           });
         }
@@ -80,6 +89,7 @@ export function ActivityFeed({ refreshKey }: { refreshKey: number }) {
             beneficiary: log.args.beneficiary ?? "",
             amount: log.args.amount ?? 0n,
             blockNumber: log.blockNumber,
+            logIndex: log.logIndex,
             txHash: log.transactionHash,
           });
         }
@@ -90,15 +100,19 @@ export function ActivityFeed({ refreshKey }: { refreshKey: number }) {
             beneficiary: log.args.beneficiary ?? "",
             amount: log.args.unvestedReturned ?? 0n,
             blockNumber: log.blockNumber,
+            logIndex: log.logIndex,
             txHash: log.transactionHash,
           });
         }
       }
 
-      collected.sort((a, b) => (b.blockNumber > a.blockNumber ? 1 : -1));
+      collected.sort((a, b) => {
+        if (b.blockNumber !== a.blockNumber) return b.blockNumber > a.blockNumber ? 1 : -1;
+        return b.logIndex - a.logIndex;
+      });
       setEvents(collected);
     } catch {
-      setEvents([]);
+      setError("Failed to load on-chain event logs. Check RPC connectivity.");
     } finally {
       setLoading(false);
     }
@@ -112,14 +126,16 @@ export function ActivityFeed({ refreshKey }: { refreshKey: number }) {
     <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 sm:p-6">
       <h2 className="text-base font-semibold text-[var(--text)]">On-Chain Activity</h2>
       {loading ? (
-        <p className="mt-3 text-xs text-[var(--text-muted)]">Querying Sepolia event logs…</p>
+        <p className="mt-3 text-xs text-[var(--text-muted)]">Querying event logs…</p>
+      ) : error ? (
+        <p className="mt-3 text-xs text-[var(--danger)]">{error}</p>
       ) : events.length === 0 ? (
         <p className="mt-3 text-xs text-[var(--text-muted)]">No vesting events recorded yet.</p>
       ) : (
         <ul className="mt-4 divide-y divide-[var(--border)]">
           {events.map((ev) => (
             <li
-              key={`${ev.txHash}-${ev.type}`}
+              key={`${ev.txHash}-${ev.logIndex}`}
               className="flex flex-wrap items-center justify-between gap-2 py-3 text-xs"
             >
               <div className="flex items-center gap-2.5">

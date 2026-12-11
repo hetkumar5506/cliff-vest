@@ -58,7 +58,11 @@ export default function HomePage() {
               onToast={handleToast}
               onSuccess={triggerRefresh}
             />
-            <AdminPanel onToast={handleToast} onSuccess={triggerRefresh} />
+            <AdminPanel
+              refreshKey={refreshKey}
+              onToast={handleToast}
+              onSuccess={triggerRefresh}
+            />
             <ActivityFeed refreshKey={refreshKey} />
           </>
         )}

@@ -19,8 +19,15 @@ export interface ScheduleItem {
   revokedAt: bigint;
   revocable: boolean;
   revoked: boolean;
-  vested: bigint;
-  claimable: bigint;
+}
+
+function computeLiveVested(s: ScheduleItem, chainNow: bigint): bigint {
+  if (s.totalAmount === 0n) return 0n;
+  const effectiveTime = s.revoked || s.revokedAt !== 0n ? s.revokedAt : chainNow;
+  if (effectiveTime < s.start + s.cliffDuration) return 0n;
+  if (effectiveTime >= s.start + s.vestingDuration) return s.totalAmount;
+  const elapsed = effectiveTime - s.start;
+  return (s.totalAmount * elapsed) / s.vestingDuration;
 }
 
 export function VestingDashboard({
@@ -29,7 +36,12 @@ export function VestingDashboard({
   onSuccess,
 }: {
   refreshKey: number;
-  onToast: (t: { title: string; description?: string; variant: ToastVariant; txHash?: `0x${string}` }) => void;
+  onToast: (t: {
+    title: string;
+    description?: string;
+    variant: ToastVariant;
+    txHash?: `0x${string}`;
+  }) => void;
   onSuccess: () => void;
 }) {
   const { address, isConnected } = useAccount();
@@ -40,9 +52,11 @@ export function VestingDashboard({
   const [claimingId, setClaimingId] = useState<`0x${string}` | null>(null);
 
   const { writeContractAsync, data: txHash } = useWriteContract();
-  const { isLoading: isConfirming, isSuccess: isConfirmed } = useWaitForTransactionReceipt({
-    hash: txHash,
-  });
+  const {
+    isSuccess: isConfirmed,
+    isError: isTxError,
+    error: txError,
+  } = useWaitForTransactionReceipt({ hash: txHash });
 
   const fetchChainTime = useCallback(async () => {
     if (!publicClient) return;
@@ -85,41 +99,20 @@ export function VestingDashboard({
         return;
       }
 
-      const calls = ids.flatMap((id) => [
-        {
-          address: VESTING_ADDRESS!,
-          abi: tokenVestingAbi,
-          functionName: "getSchedule" as const,
-          args: [id] as const,
-        },
-        {
-          address: VESTING_ADDRESS!,
-          abi: tokenVestingAbi,
-          functionName: "vestedAmount" as const,
-          args: [id] as const,
-        },
-        {
-          address: VESTING_ADDRESS!,
-          abi: tokenVestingAbi,
-          functionName: "claimableAmount" as const,
-          args: [id] as const,
-        },
-      ]);
+      const calls = ids.map((id) => ({
+        address: VESTING_ADDRESS!,
+        abi: tokenVestingAbi,
+        functionName: "getSchedule" as const,
+        args: [id] as const,
+      }));
 
       const results = await publicClient.multicall({ contracts: calls });
       const items: ScheduleItem[] = [];
 
       for (let i = 0; i < ids.length; i++) {
-        const schedRes = results[i * 3];
-        const vestedRes = results[i * 3 + 1];
-        const claimableRes = results[i * 3 + 2];
-
-        if (
-          schedRes.status === "success" &&
-          vestedRes.status === "success" &&
-          claimableRes.status === "success"
-        ) {
-          const s = schedRes.result as {
+        const res = results[i];
+        if (res.status === "success") {
+          const s = res.result as {
             beneficiary: `0x${string}`;
             totalAmount: bigint;
             claimedAmount: bigint;
@@ -141,8 +134,6 @@ export function VestingDashboard({
             revokedAt: s.revokedAt,
             revocable: s.revocable,
             revoked: s.revoked,
-            vested: vestedRes.result as bigint,
-            claimable: claimableRes.result as bigint,
           });
         }
       }
@@ -176,10 +167,34 @@ export function VestingDashboard({
     }
   }, [isConfirmed, txHash, loadSchedules, onSuccess, onToast]);
 
+  useEffect(() => {
+    if (isTxError) {
+      setClaimingId(null);
+      onToast({
+        title: "Claim reverted on-chain",
+        description: parseContractError(txError),
+        variant: "error",
+        txHash,
+      });
+    }
+  }, [isTxError, txError, txHash, onToast]);
+
   const handleClaim = async (scheduleId: `0x${string}`) => {
-    if (!VESTING_ADDRESS) return;
+    if (!VESTING_ADDRESS || !publicClient) return;
     setClaimingId(scheduleId);
     try {
+      const onChainClaimable = await publicClient.readContract({
+        address: VESTING_ADDRESS,
+        abi: tokenVestingAbi,
+        functionName: "claimableAmount",
+        args: [scheduleId],
+      });
+      if (onChainClaimable === 0n) {
+        setClaimingId(null);
+        onToast({ title: "Nothing to claim on-chain yet", variant: "error" });
+        return;
+      }
+
       const hash = await writeContractAsync({
         address: VESTING_ADDRESS,
         abi: tokenVestingAbi,
@@ -188,7 +203,7 @@ export function VestingDashboard({
       });
       onToast({
         title: "Claim submitted",
-        description: "Waiting for Sepolia confirmation…",
+        description: "Waiting for confirmation…",
         variant: "pending",
         txHash: hash,
       });
@@ -207,14 +222,20 @@ export function VestingDashboard({
       <section className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
         <h2 className="text-lg font-semibold text-[var(--text)]">Connect your wallet</h2>
         <p className="mt-1.5 text-sm text-[var(--text-muted)]">
-          Connect an Ethereum Sepolia wallet to view your vesting schedules and claim unlocked VEST
-          tokens.
+          Connect your wallet to view your vesting schedules and claim unlocked VEST tokens.
         </p>
       </section>
     );
   }
 
-  const totals = schedules.reduce(
+  const liveSchedules = schedules.map((s) => {
+    const now = chainNow > 0n ? chainNow : s.start;
+    const vested = computeLiveVested(s, now);
+    const claimable = vested > s.claimedAmount ? vested - s.claimedAmount : 0n;
+    return { ...s, vested, claimable };
+  });
+
+  const totals = liveSchedules.reduce(
     (acc, s) => ({
       allocated: acc.allocated + s.totalAmount,
       vested: acc.vested + s.vested,
@@ -254,7 +275,7 @@ export function VestingDashboard({
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center text-sm text-[var(--text-muted)]">
           Loading on-chain schedules…
         </div>
-      ) : schedules.length === 0 ? (
+      ) : liveSchedules.length === 0 ? (
         <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-8 text-center">
           <p className="text-sm font-medium text-[var(--text)]">No vesting schedules found</p>
           <p className="mt-1 text-xs text-[var(--text-muted)]">
@@ -264,23 +285,11 @@ export function VestingDashboard({
         </div>
       ) : (
         <div className="space-y-4">
-          {schedules.map((s) => {
+          {liveSchedules.map((s) => {
             const isRevoked = s.revokedAt !== 0n || s.revoked;
-            const effectiveTime = isRevoked
-              ? s.revokedAt
-              : chainNow > 0n
-                ? chainNow
-                : s.start;
-            const elapsed = effectiveTime > s.start ? effectiveTime - s.start : 0n;
             const pct =
-              s.vestingDuration > 0n
-                ? Number(
-                    elapsed >= s.vestingDuration
-                      ? 100n
-                      : (elapsed * 100n) / s.vestingDuration
-                  )
-                : 0;
-            const isThisClaiming = claimingId === s.id && isConfirming;
+              s.totalAmount > 0n ? Number((s.vested * 100n) / s.totalAmount) : 0;
+            const isThisClaiming = claimingId === s.id;
 
             return (
               <motion.div
@@ -296,11 +305,11 @@ export function VestingDashboard({
                         {shortenAddress(s.id)}
                       </span>
                       {isRevoked ? (
-                        <span className="rounded-full bg-[var(--danger)]/15 px-2.5 py-0.5 text-xs font-medium text-[var(--danger)]">
+                        <span className="rounded-full bg-[var(--danger-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--danger)]">
                           Revoked
                         </span>
                       ) : (
-                        <span className="rounded-full bg-[var(--success)]/15 px-2.5 py-0.5 text-xs font-medium text-[var(--success)]">
+                        <span className="rounded-full bg-[var(--success-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--success)]">
                           Active
                         </span>
                       )}
