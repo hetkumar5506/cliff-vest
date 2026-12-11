@@ -2,7 +2,6 @@
 pragma solidity ^0.8.28;
 
 import {Test} from "forge-std/Test.sol";
-import {IERC20Errors} from "@openzeppelin/contracts/interfaces/draft-IERC6093.sol";
 import {MockToken} from "../src/MockToken.sol";
 import {TokenVesting} from "../src/TokenVesting.sol";
 
@@ -76,7 +75,10 @@ contract TokenVestingTest is Test {
         token.approve(address(vesting), ALLOCATION - 1);
         vm.expectRevert(
             abi.encodeWithSelector(
-                IERC20Errors.ERC20InsufficientAllowance.selector, address(vesting), ALLOCATION - 1, ALLOCATION
+                bytes4(keccak256("ERC20InsufficientAllowance(address,uint256,uint256)")),
+                address(vesting),
+                ALLOCATION - 1,
+                ALLOCATION
             )
         );
         vesting.createSchedule(beneficiary, ALLOCATION, CLIFF, DURATION, true);
